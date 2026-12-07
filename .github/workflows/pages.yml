@@ -20,7 +20,7 @@ jobs:
           node-version: '22'
       - name: Build pinned JPEG XL engine
         run: |
-          npm install --no-save --package-lock=false --ignore-scripts purejsimage@0.17.0 esbuild@0.25.12
+          npm install --no-save --package-lock=false --ignore-scripts purejsimage@0.18.0 esbuild@0.25.12
           ./node_modules/.bin/esbuild jpeg-engine.src.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=jpeg-engine.mjs --legal-comments=inline
       - run: node test.mjs
       - run: node test-jpeg.mjs
@@ -29,6 +29,9 @@ jobs:
           mkdir -p public
           cp index.html app.js codec.mjs jpeg-engine.mjs manifest.webmanifest icon.svg sw.js public/
           cp node_modules/purejsimage/LICENSE public/LICENSE-purejsimage.txt
+          build_id=$(sha256sum public/* | sha256sum | cut -d " " -f 1)
+          sed -i "s/AXIOM_BUILD_ID/$build_id/" public/sw.js
+          node --check public/sw.js
           touch public/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
