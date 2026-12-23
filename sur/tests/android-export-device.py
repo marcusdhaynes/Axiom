@@ -31,7 +31,17 @@ def click(label, timeout=25, required=True):
     until = time.monotonic()+timeout
     while time.monotonic()<until:
         try:
-            for n in nodes():
+            snapshot = nodes()
+            # A known unrelated Android emulator launcher ANR can obscure the app.
+            # Never dismiss an ANR from the APK under test or any other process.
+            if any(n.get("package")=="android" and n.get("text")=="Pixel Launcher isn't responding" for n in snapshot):
+                buttons=[n for n in snapshot if n.get("resource-id")=="android:id/aerr_close" and n.get("package")=="android"]
+                assert len(buttons)==1, "Unexpected launcher ANR dialog"
+                adb("shell","input","tap",*center(buttons[0]))
+                print("Emulator-only Pixel Launcher ANR dismissed; APK ANRs remain failures")
+                time.sleep(1)
+                continue
+            for n in snapshot:
                 if label in (n.get("text"), n.get("content-desc")):
                     adb("shell", "input", "tap", *center(n))
                     return True
