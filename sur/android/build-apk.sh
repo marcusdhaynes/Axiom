@@ -119,6 +119,6 @@ fi
 APK="$SIGNED"
 ls -l "$APK"
 "$TOOLS/zipalign" -c -p 4 "$SIGNED"
-python3 sur/tools/verify-artifact.py zip "$SIGNED" --require '^assets/sur-export\\.js
+python3 sur/tools/verify-artifact.py zip "$SIGNED" --require '^assets/sur-export\.js$'
 
 echo "VERIFY OK: signed APK $APK (v2+v3 verified, cert above)"
