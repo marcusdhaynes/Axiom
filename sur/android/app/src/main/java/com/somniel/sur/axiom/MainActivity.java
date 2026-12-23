@@ -13,7 +13,8 @@ import androidx.webkit.WebViewFeature;
 public class MainActivity extends Activity {
   private WebView web; private SurUpdater sur; private final Handler h=new Handler(Looper.getMainLooper());
   private ValueCallback<Uri[]> picker;
-  private static final String ORIGIN="https://axiom.sur";
+  private static final String ORIGIN="https://appassets.androidplatform.net";
+  private static final String LEGACY_ASSET_PREFIX="/assets/";
   private static final int SAVE=43, MAX_BYTES=12*1024*1024;
   private byte[] pendingExport;
   private String exportAdapter="";
@@ -32,24 +33,22 @@ public class MainActivity extends Activity {
         catch(Exception e){ picker=null; return false; } }
       @Override public void onPermissionRequest(final PermissionRequest r){
         runOnUiThread(()->r.grant(r.getResources())); } });
+    // Old native release registered a service worker on this exact origin.
+    // Supply locally verified SUR bytes for its fetches too; retire its script
+    // without clearing the origin's storage or opening new storage access.
+    ServiceWorkerController workers=ServiceWorkerController.getInstance();
+    workers.setServiceWorkerClient(new ServiceWorkerClient(){
+      @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r){ return localResponse(r); }
+    });
     web.setWebViewClient(new WebViewClient(){
-      @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
-        if(!"axiom.sur".equals(r.getUrl().getHost())) return null; // APIs = real network
-        String path=r.getUrl().getPath(); if(path==null||path.equals("/")) path="/index.html";
-        if(path.endsWith("/sw.js")) return resp("text/javascript",new ByteArrayInputStream(new byte[0]));
-        File slot=sur.activeSlot();
-        try{ if(slot!=null){ File f=new File(slot,path.substring(1));
-            if(f.getCanonicalPath().startsWith(slot.getCanonicalPath()+File.separator)&&f.isFile())
-              return resp(mime(path),new FileInputStream(f)); }
-          return resp(mime(path),getAssets().open("www"+path));
-        }catch(Exception e){ return new WebResourceResponse("text/plain",null,404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0])); } }
+      @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){ return localResponse(r); }
       @Override public void onPageFinished(WebView v,String u){
         if(!documentStartAdapter&&isOwnOrigin(Uri.parse(u))&&!exportAdapter.isEmpty())
           v.evaluateJavascript(exportAdapter,null);
         if(sur.provisional()) scheduleHealth(); }
     });
     boolean tv=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION;
-    web.loadUrl("https://axiom.sur/index.html"+(tv?"?sur-tv=1":""));
+    web.loadUrl(ORIGIN+LEGACY_ASSET_PREFIX+"index.html"+(tv?"?sur-tv=1":""));
     sur.checkAsync(); }
   @Override protected void onActivityResult(int q,int c,Intent d){ super.onActivityResult(q,c,d);
     if(q==42&&picker!=null){ picker.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d)); picker=null; }
@@ -67,7 +66,7 @@ public class MainActivity extends Activity {
     }
   }
   private static boolean isOwnOrigin(Uri uri){
-    return uri!=null&&"https".equals(uri.getScheme())&&"axiom.sur".equals(uri.getHost())
+    return uri!=null&&"https".equals(uri.getScheme())&&"appassets.androidplatform.net".equals(uri.getHost())
       &&(uri.getPort()==-1||uri.getPort()==443)&&uri.getUserInfo()==null;
   }
   private void notifyExport(String message){runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,message,Toast.LENGTH_SHORT).show();});}
@@ -104,6 +103,37 @@ public class MainActivity extends Activity {
     if(WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)){
       WebViewCompat.addDocumentStartJavaScript(web,exportAdapter,allowed);documentStartAdapter=true;
     }
+  }
+  private static WebResourceResponse notFound(){
+    return new WebResourceResponse("text/plain",null,404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
+  }
+  private WebResourceResponse localResponse(WebResourceRequest request){
+    Uri uri=request.getUrl();
+    if(!isOwnOrigin(uri))return null;
+    String incoming=uri.getPath();
+    if(incoming==null||!incoming.startsWith(LEGACY_ASSET_PREFIX))return notFound();
+    String file=incoming.substring(LEGACY_ASSET_PREFIX.length());
+    if(file.isEmpty())file="index.html";
+    for(String part:file.split("/"))if(part.equals(".")||part.equals("..")||part.indexOf((char)92)>=0)return notFound();
+    String path="/"+file;
+    if(file.equals("sw.js")){
+      // Native SUR is the only update owner. Unregister the old offline shell,
+      // but do not delete its cache, storage, settings, or user files.
+      String retire="self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));"+
+        "self.addEventListener('activate',event=>event.waitUntil(self.clients.claim().then(()=>self.registration.unregister())));";
+      WebResourceResponse response=resp("text/javascript",new ByteArrayInputStream(retire.getBytes(StandardCharsets.UTF_8)));
+      response.setResponseHeaders(Collections.singletonMap("Cache-Control","no-store"));
+      return response;
+    }
+    File slot=sur.activeSlot();
+    try{
+      if(slot!=null){
+        File f=new File(slot,file);
+        if(f.getCanonicalPath().startsWith(slot.getCanonicalPath()+File.separator)&&f.isFile())
+          return resp(mime(path),new FileInputStream(f));
+      }
+      return resp(mime(path),getAssets().open("www"+path));
+    }catch(Exception e){return notFound();}
   }
   void scheduleHealth(){ h.postDelayed(()->web.evaluateJavascript(
       "(document.readyState!=='loading'&&!!document.body&&document.body.children.length>0)",ok->{
