@@ -81,8 +81,19 @@ def set_restore_filename():
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-if len(sys.argv)!=2:
-    raise SystemExit("usage: android-export-device.py SIGNED_APK")
+if len(sys.argv) not in (2,3):
+    raise SystemExit("usage: android-export-device.py SIGNED_CANDIDATE_APK [SIGNED_BASELINE_APK]")
+baseline = sys.argv[2] if len(sys.argv)==3 else None
+def install_time():
+    match=re.search(r"firstInstallTime=([^\n]+)",adb("shell","dumpsys","package",PKG))
+    assert match, "Cannot establish original install timestamp"
+    return match.group(1).strip()
+def save_dialog():
+    if not click("Save", timeout=20, required=False): click("SAVE")
+def verify_candidate_native_save():
+    log=adb("logcat","-d","-s","AxiomSurExport:I","*:S")
+    assert "SAF export complete" in log, "No candidate native writer completion evidence"
+
 assert adb("get-serialno").strip().startswith("emulator-"), "Refusing physical or non-local device"
 assert "package:" not in adb("shell","pm","path",PKG,check=False), "Need clean disposable emulator"
 fixture = b"Axiom exact native export fixture.\n"*128
@@ -90,10 +101,11 @@ try:
     with tempfile.TemporaryDirectory() as td:
         src=pathlib.Path(td)/INPUT
         src.write_bytes(fixture)
-        assert "Success" in adb("install",sys.argv[1]), "Fresh install failed"
+        assert "Success" in adb("install",baseline or sys.argv[1]), "Fresh install failed"
+        original_install_time=install_time()
         adb("shell","mkdir","-p","/sdcard/Download")
         adb("push",str(src),"/sdcard/Download/"+INPUT)
-        adb("shell","am","start","-W","-n",ACTIVITY)
+        adb("shell","am","start","-W","-n",PKG+"/com.somniel.axiom.preview.MainActivity" if baseline else ACTIVITY)
         select_file(INPUT)
         # Confirm actual create-document dialog before cancelling.
         until=time.monotonic()+30
@@ -106,8 +118,16 @@ try:
         adb("shell","input","keyevent","4")
         wait_file(PACKED,False)
         click("Download "+PACKED)
-        if not click("Save", timeout=20, required=False): click("SAVE")
+        save_dialog()
         wait_file(PACKED)
+        if baseline:
+            # Baseline export already exists. Upgrade exact same package without uninstall.
+            adb("shell","am","force-stop",PKG)
+            assert "Success" in adb("install","-r",sys.argv[1]), "In-place candidate upgrade failed"
+            assert install_time()==original_install_time, "Original app install timestamp changed"
+            wait_file(PACKED)
+            adb("logcat","-c")
+            adb("shell","am","start","-W","-n",ACTIVITY)
         click("Decompress")
         select_file(PACKED)
         until=time.monotonic()+30
@@ -127,7 +147,20 @@ try:
         original=pathlib.Path(td)/"original-unchanged"
         adb("pull","/sdcard/Download/"+INPUT,str(original))
         assert original.read_bytes()==fixture, "Original input changed"
-        print("PASS exact signed APK fresh install, SAF cancellation, export, restore")
+        verify_candidate_native_save()
+        if baseline:
+            # Also compress a new file after the in-place upgrade; use distinct names.
+            next_name="axiom-sur-upgraded.txt"
+            next_path=pathlib.Path(td)/next_name
+            next_path.write_bytes(fixture)
+            adb("push",str(next_path),"/sdcard/Download/"+next_name)
+            click("Compress")
+            select_file(next_name)
+            save_dialog()
+            wait_file(next_name+".axm")
+            print("PASS exact legacy-to-SUR in-place upgrade, original installation and exported bytes retained; new native export works")
+        else:
+            print("PASS exact signed APK fresh install, SAF cancellation, export, restore")
         print("expected_sha256="+sha(fixture),"actual_sha256="+sha(bytes_out))
 except Exception:
     print("UI at failure:",adb("shell","cat","/sdcard/axiom-test-ui.xml",check=False))
