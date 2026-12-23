@@ -1,7 +1,7 @@
 // Native-container-only. The public app and signed interface bundle are not changed.
 (() => {
   'use strict';
-  if (window !== window.top || location.origin !== 'https://axiom.sur' || window.__axiomSurExportInstalled) return;
+  if (window !== window.top || location.origin !== 'https://appassets.androidplatform.net' || window.__axiomSurExportInstalled) return;
   window.__axiomSurExportInstalled = true;
   const MAX = 12 * 1024 * 1024; // Match existing native Axiom APK.
   let reading = false;
