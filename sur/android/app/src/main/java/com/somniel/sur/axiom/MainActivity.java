@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
       new Thread(()->{
         try(OutputStream stream=getContentResolver().openOutputStream(destination,"wt")){
           if(stream==null)throw new IOException("No destination"); stream.write(output); stream.flush();
+          android.util.Log.i("AxiomSurExport","SAF export complete");
           notifyExport("File saved");
         }catch(IOException|SecurityException e){notifyExport("Could not save file");}
       },"axiom-sur-export").start();
