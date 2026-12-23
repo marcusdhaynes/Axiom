@@ -23,6 +23,7 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 51317004579
           artifact-ids: 17655567550
+          merge-multiple: true
           path: candidate
       - name: Confirm exact original candidate provenance and APK checksum
         run: |
