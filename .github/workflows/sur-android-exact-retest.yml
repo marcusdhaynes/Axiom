@@ -1,0 +1,73 @@
+name: Retest held exact signed Android artifact (no signing or publication)
+on:
+  push:
+    branches: [verify/sur-android-exact-retest]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-signed:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 36]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51317004579
+          artifact-ids: 17655567550
+          path: candidate
+      - name: Confirm exact original candidate provenance and APK checksum
+        run: |
+          cd candidate
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+          test "$(cat source-commit.txt)" = "1f8e2e1c9406ad1ee74f171a304c31c0541e145f"
+      - name: Verify exact public signed native baseline and upgrade compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p baseline
+          curl --fail --location --retry 2 --proto '=https' --output baseline/Axiom-Android.apk https://github.com/marcusdhaynes/Axiom/releases/download/v0.1.20/Axiom-Android.apk
+          printf '%s  %s\n' '68c5046da3706f68b9d7c195417e64fbe36e5079f676d86c8593c7b275043b25' baseline/Axiom-Android.apk | sha256sum -c -
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          EXPECTED='ab05e56f5828a36dfe9433a630ffcbf5b6c5639b146b21d0e7f7e06a80fedc67'
+          for file in baseline/Axiom-Android.apk candidate/Axiom-android.apk; do
+            "$TOOLS/apksigner" verify --verbose --print-certs "$file" | tee /tmp/cert.txt
+            grep -q 'Verified using v2 scheme.*: true' /tmp/cert.txt
+            grep -q 'Verified using v3 scheme.*: true' /tmp/cert.txt
+            ACTUAL=$(grep -oE 'certificate SHA-256 digest: [0-9a-fA-F:]+' /tmp/cert.txt | sed 's/.*: //' | tr -d ':' | tr 'A-F' 'a-f' | sort -u)
+            test "$ACTUAL" = "$EXPECTED"
+            "$TOOLS/aapt" dump badging "$file" | sed -n '1p' | grep "name='com.somniel.axiom.android'"
+            "$TOOLS/zipalign" -c -p 4 "$file"
+          done
+          BASE=$("$TOOLS/aapt" dump badging baseline/Axiom-Android.apk | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
+          NEXT=$("$TOOLS/aapt" dump badging candidate/Axiom-android.apk | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
+          test "$BASE" = 20
+          test "$NEXT" -gt "$BASE"
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: python3 sur/tests/android-export-device.py candidate/Axiom-android.apk baseline/Axiom-Android.apk
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: axiom-exact-diag-${{ matrix.api }}
+          path: axiom-export-failure.png
+          if-no-files-found: ignore
