@@ -19,6 +19,7 @@ public class MainActivity extends Activity {
   private byte[] pendingExport;
   private String exportAdapter="";
   private boolean documentStartAdapter;
+  private boolean healthScheduled;
   @Override protected void onCreate(Bundle b){ super.onCreate(b);
     sur=new SurUpdater(this); sur.onBoot();
     web=new WebView(this); setContentView(web);
@@ -45,7 +46,7 @@ public class MainActivity extends Activity {
       @Override public void onPageFinished(WebView v,String u){
         if(!documentStartAdapter&&isOwnOrigin(Uri.parse(u))&&!exportAdapter.isEmpty())
           v.evaluateJavascript(exportAdapter,null);
-        if(sur.provisional()) scheduleHealth(); }
+        if(sur.provisional()&&isOwnOrigin(Uri.parse(u))) scheduleHealth(); }
     });
     boolean tv=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION;
     web.loadUrl(ORIGIN+LEGACY_ASSET_PREFIX+"index.html"+(tv?"?sur-tv=1":""));
@@ -132,13 +133,23 @@ public class MainActivity extends Activity {
         File f=new File(slot,file);
         if(f.getCanonicalPath().startsWith(slot.getCanonicalPath()+File.separator)&&f.isFile())
           return resp(mime(path),new FileInputStream(f));
+        return notFound(); // never mix staged and factory assets in one boot
       }
       return resp(mime(path),getAssets().open("www"+path));
     }catch(Exception e){return notFound();}
   }
-  void scheduleHealth(){ h.postDelayed(()->web.evaluateJavascript(
-      "(document.readyState!=='loading'&&!!document.body&&document.body.children.length>0)",ok->{
-        if("true".equals(ok)) sur.healthOk(); else { sur.rollback(); web.reload(); } }),Math.min(sur.healthTimeoutMs(),8000)); }
+  void scheduleHealth(){
+    if(healthScheduled||!sur.provisional())return;
+    healthScheduled=true;
+    h.postDelayed(()->{
+      healthScheduled=false;
+      if(isDestroyed()||!sur.provisional())return;
+      web.evaluateJavascript("(location.origin==='https://appassets.androidplatform.net'&&document.readyState!=='loading'&&!!document.body&&document.body.children.length>0)",ok->{
+        if(isDestroyed()||!sur.provisional())return;
+        if("true".equals(ok))sur.healthOk();else{web.stopLoading();sur.rollback();web.reload();}
+      });
+    },Math.min(sur.healthTimeoutMs(),8000));
+  }
   @Override protected void onResume(){ super.onResume(); if(sur!=null) sur.checkAsync(); }
   static WebResourceResponse resp(String m,InputStream in){ return new WebResourceResponse(m,"utf-8",in); }
   static String mime(String p){ String x=p.toLowerCase();
