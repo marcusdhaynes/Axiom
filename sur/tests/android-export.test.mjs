@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const code=readFileSync(new URL('../android/app/src/main/assets/sur-export.js',import.meta.url),'utf8');
-function fixture({origin='https://axiom.sur',frame=false,bridge=true,size=3}={}) {
+function fixture({origin='https://appassets.androidplatform.net',frame=false,bridge=true,size=3}={}) {
  const posts=[],status=[];let listener,prevented=0;
  const window={};window.top=frame?{}:window;
  if(bridge)window.AxiomSurSave={postMessage:x=>posts.push(JSON.parse(x))};
@@ -15,7 +15,7 @@ function fixture({origin='https://axiom.sur',frame=false,bridge=true,size=3}={})
  return {posts,status,listener,trigger:async href=>listener?.({target:{closest:()=>({href,download:'example.axm'})},preventDefault:()=>prevented++}),get prevented(){return prevented}};
 }
 test('local blob export is handed to scoped native bridge with original name and bytes',async()=>{
- const f=fixture();await f.trigger('blob:https://axiom.sur/fixture');assert.equal(f.prevented,1);
+ const f=fixture();await f.trigger('blob:https://appassets.androidplatform.net/fixture');assert.equal(f.prevented,1);
  assert.deepEqual(f.posts,[{name:'example.axm',base64:'AQID'}]);
 });
 test('other origin/frame cannot install adapter',()=>{
@@ -25,10 +25,10 @@ test('other origin/frame cannot install adapter',()=>{
 test('cross-origin blob rejected; ordinary non-blob link not intercepted',async()=>{
  const f=fixture();await f.trigger('blob:https://example.org/fixture');assert.equal(f.posts.length,0);
  assert.match(f.status.join(' '),/Invalid export origin/);
- await f.trigger('https://axiom.sur/foo');assert.equal(f.prevented,1);
+ await f.trigger('https://appassets.androidplatform.net/foo');assert.equal(f.prevented,1);
 });
 test('bounded file and unsupported WebView surface explicit failures',async()=>{
- const f=fixture({size:12*1024*1024+1});await f.trigger('blob:https://axiom.sur/fixture');
+ const f=fixture({size:12*1024*1024+1});await f.trigger('blob:https://appassets.androidplatform.net/fixture');
  assert.equal(f.posts.length,0);assert.match(f.status.join(' '),/12 MiB/);
- const g=fixture({bridge:false});await g.trigger('blob:https://axiom.sur/fixture');assert.match(g.status.join(' '),/Update Android System WebView/);
+ const g=fixture({bridge:false});await g.trigger('blob:https://appassets.androidplatform.net/fixture');assert.match(g.status.join(' '),/Update Android System WebView/);
 });
