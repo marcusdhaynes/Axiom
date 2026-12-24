@@ -2,12 +2,9 @@
 # Activation and execution require separate root review and authorization.
 name: Publish exact qualified Axiom Windows fallback (one-time)
 on:
-  workflow_dispatch:
-    inputs:
-      confirmation:
-        description: Type PUBLISH_AXIOM_WINDOWS_9c9f6c5 to proceed
-        required: true
-        type: string
+  push:
+    branches: [verify/axiom-windows-artifact-audit]
+    paths: ['.github/workflows/publish-exact-axiom-windows.yml']
 permissions:
   contents: write
   actions: read
@@ -16,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   exact-one-time:
-    if: github.repository == 'marcusdhaynes/Axiom' && github.ref == 'refs/heads/verify/axiom-windows-artifact-audit' && inputs.confirmation == 'PUBLISH_AXIOM_WINDOWS_9c9f6c5'
+    if: github.repository == 'marcusdhaynes/Axiom' && github.ref == 'refs/heads/verify/axiom-windows-artifact-audit'
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -30,6 +27,8 @@ jobs:
           gh api repos/marcusdhaynes/Axiom/actions/runs/51491845189 > run.json
           gh api repos/marcusdhaynes/Axiom/actions/jobs/159129364470 > job.json
           gh api repos/marcusdhaynes/Axiom/actions/artifacts/17729029307 > artifact.json
+          gh api repos/marcusdhaynes/Axiom/actions/runs/51493158476 > auditrun.json
+          gh api repos/marcusdhaynes/Axiom/actions/jobs/159133660751 > auditjob.json
           gh api "repos/marcusdhaynes/Axiom/git/matching-refs/tags/$TAG" > refs.json
           gh api --paginate --slurp repos/marcusdhaynes/Axiom/releases > releases.json
           gh api repos/marcusdhaynes/Axiom/actions/artifacts/17729029307/zip > exact.zip
@@ -38,6 +37,12 @@ jobs:
           load=lambda p:json.loads(pathlib.Path(p).read_text())
           run,job,a=load('run.json'),load('job.json'),load('artifact.json')
           source,tag,exe=os.environ['SOURCE'],os.environ['TAG'],os.environ['EXE']
+          auditrun,auditjob=load('auditrun.json'),load('auditjob.json')
+          audithead='71a99cf429581007dac4bea9b56675f8d8c50a0a'
+          assert auditrun['id']==51493158476 and auditrun['head_sha']==audithead and auditrun['head_branch']=='verify/axiom-windows-artifact-audit' and auditrun['conclusion']=='success'
+          assert auditjob['id']==159133660751 and auditjob['run_id']==auditrun['id'] and auditjob['head_sha']==audithead and auditjob['conclusion']=='success'
+          for name in ['Download pinned action artifact only','Validate pinned source assets, license, archive tree and PE']:
+              assert any(s['name']==name and s['conclusion']=='success' for s in auditjob['steps']),name
           assert run['id']==51491845189 and run['head_sha']==source and run['head_branch']=='verify/axiom-windows-factory' and run['conclusion']=='success'
           assert job['id']==159129364470 and job['run_id']==run['id'] and job['head_sha']==source and job['conclusion']=='success'
           for name in ['Build embedded candidate (no install or release)','Pin and isolate candidate single EXE','Isolate EXE and installed WebView2 runtime from network; verify factory window and clean exit','Save qualified unsigned candidate for review only (no release)']:
