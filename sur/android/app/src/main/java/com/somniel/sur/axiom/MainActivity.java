@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     });
     web.setWebViewClient(new WebViewClient(){
       @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){ return localResponse(r); }
-      @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !isOwnOrigin(r.getUrl())||!r.getUrl().getPath().equals(LEGACY_ASSET_PREFIX+"index.html");}
+      @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !isOwnOrigin(r.getUrl())||!(LEGACY_ASSET_PREFIX+"index.html").equals(r.getUrl().getPath());}
       @Override public void onPageFinished(WebView v,String u){
         if(!documentStartAdapter&&isOwnOrigin(Uri.parse(u))&&!exportAdapter.isEmpty())
           v.evaluateJavascript(exportAdapter,null);
@@ -151,7 +151,7 @@ public class MainActivity extends Activity {
   @Override protected void onResume(){super.onResume();if(sur!=null)sur.resume();}
   @Override protected void onPause(){if(sur!=null)sur.pause();super.onPause();}
   @Override protected void onDestroy(){h.removeCallbacksAndMessages(null);if(sur!=null)sur.pause();super.onDestroy();}
-  static WebResourceResponse resp(String m,InputStream in){ WebResourceResponse r=new WebResourceResponse(m,"utf-8",in);Map<String,String> hdr=new HashMap<>();hdr.put("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; manifest-src 'self'");hdr.put("X-Content-Type-Options","nosniff");hdr.put("Cache-Control","no-store");r.setResponseHeaders(hdr);return r; }
+  static WebResourceResponse resp(String m,InputStream in){ WebResourceResponse r=new WebResourceResponse(m,"utf-8",in);Map<String,String> hdr=new HashMap<>();hdr.put("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src blob:; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; manifest-src 'self'");hdr.put("X-Content-Type-Options","nosniff");hdr.put("Cache-Control","no-store");r.setResponseHeaders(hdr);return r; }
   static String mime(String p){ String x=p.toLowerCase();
     if(x.endsWith(".html"))return"text/html"; if(x.endsWith(".js")||x.endsWith(".mjs"))return"text/javascript";
     if(x.endsWith(".css"))return"text/css"; if(x.endsWith(".json")||x.endsWith(".webmanifest"))return"application/json";
