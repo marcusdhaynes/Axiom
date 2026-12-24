@@ -8,7 +8,7 @@ const check=(ok,label)=>{if(!ok)throw Error(label)};
 export function canonical(v){
  if(v===null||typeof v==='boolean')return JSON.stringify(v);
  if(typeof v==='number'){check(Number.isSafeInteger(v),'noninteger');return String(v);}
- if(typeof v==='string'){check(!/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/.test(v),'lone surrogate');return JSON.stringify(v);}
+ if(typeof v==='string'){check(v.isWellFormed(),'lone surrogate');return JSON.stringify(v);}
  if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';
  check(v&&typeof v==='object','invalid json');
  return '{'+Object.keys(v).sort().map(k=>canonical(k)+':'+canonical(v[k])).join(',')+'}';
@@ -40,7 +40,7 @@ function verify(m,signed,pin){
 export function verifyCentralResponse(candidate,signed,pin){return verify(candidate.manifest,signed,pin);}
 export function unchanged(candidate,previous,pin){
  if(!previous||previous.releaseId!==candidate.manifest.releaseId)return null;
- const {signature,...unsigned}=previous;verify(unsigned,previous,pin);
+ const {signature,...unsigned}=previous;check(Object.keys(unsigned).sort().join('|')===Object.keys(candidate.manifest).sort().join('|')&&Number.isSafeInteger(unsigned.buildNumber)&&unsigned.buildNumber<=candidate.manifest.buildNumber,'old manifest shape/floor');verify(unsigned,previous,pin);
  const expected=candidate.manifest,comparable=['schemaVersion','appId','channel','releaseId','expiresAt','minNativeVersion','minSurVersion','bridge','entrypoint','blobBaseUrl','files','totalSizeBytes','rollout','health'];
  for(const key of comparable)check(canonical(previous[key])===canonical(expected[key]),'previous content/policy differs');
  return previous;
