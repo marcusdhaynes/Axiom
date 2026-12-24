@@ -40,11 +40,11 @@ fn main(){
    }).on_download(|view,event| match event{
      DownloadEvent::Requested{url,destination}=>{
        // Only the immutable Axiom page's own Blob outputs, never a download of a remote executable.
-       let Ok(current)=view.url() else{return false};
-       if current.as_str()!="sur://localhost/index.html"||!url.as_str().starts_with("blob:sur://localhost/"){return false}
-       let Some(root)=view.app_handle().path().download_dir().ok().and_then(|p|p.canonicalize().ok()) else{return false};
-       let Some(parent)=destination.parent().and_then(|p|p.canonicalize().ok()) else{return false};
-       parent==root&&destination.is_absolute()&&!destination.exists()
+       let Ok(current)=view.url() else{eprintln!("Axiom download denied: no current page");return false};
+       if current.as_str()!="sur://localhost/index.html"||!url.as_str().starts_with("blob:sur://localhost/"){eprintln!("Axiom download denied: page_ok={} blob_origin_ok={} url_scheme={}",current.as_str()=="sur://localhost/index.html",url.as_str().starts_with("blob:sur://localhost/"),url.scheme());return false}
+       let Some(root)=view.app_handle().path().download_dir().ok().and_then(|p|p.canonicalize().ok()) else{eprintln!("Axiom download denied: download directory not found");return false};
+       let Some(parent)=destination.parent().and_then(|p|p.canonicalize().ok()) else{eprintln!("Axiom download denied: invalid destination parent");return false};
+       let allowed=parent==root&&destination.is_absolute()&&!destination.exists();eprintln!("Axiom local Blob download policy: allowed={allowed} parent_matches={} absolute={} already_exists={}",parent==root,destination.is_absolute(),destination.exists());allowed
      },
      _=>true
    }).build()?;
