@@ -57,3 +57,17 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: python3 sur/tests/android-export-device.py sur/android/app/build/outputs/apk/release/Axiom-android.apk baseline/Axiom-Android.apk
+      - name: Preserve held unactivated candidate for review (not a public release)
+        run: |
+          set -euo pipefail
+          mkdir -p held
+          cp sur/android/app/build/outputs/apk/release/Axiom-android.apk held/Axiom-unactivated-v2-held.apk
+          (cd held && sha256sum Axiom-unactivated-v2-held.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+          git rev-parse HEAD > held/source-commit.txt
+          printf '%s\n' 'PRODUCTION PIN ABSENT; automatic updating intentionally disabled; no publication' > held/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axiom-unactivated-v2-held-api36
+          path: held/
+          retention-days: 7
+          if-no-files-found: error
