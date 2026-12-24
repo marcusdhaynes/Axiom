@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify exact run and artifact metadata; download immutable ZIPs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -21,7 +22,7 @@ jobs:
           repo=marcusdhaynes/Axiom
           work="$RUNNER_TEMP/axiom-hold"
           mkdir -p "$work"
-          test "$(git rev-parse HEAD~2)" = 61d1fc143134cda794ba1044a288f1684232c617
+          git merge-base --is-ancestor 61d1fc143134cda794ba1044a288f1684232c617 HEAD
           test "$(git diff --name-only 61d1fc143134cda794ba1044a288f1684232c617 HEAD | sort)" = "$(printf '%s\n' .github/workflows/axiom-linux-factory-hold.yml linux-factory-candidate/PUBLICATION-HOLD.md)"
           gh api "repos/$repo/actions/runs/51510584338" > "$work/run.json"
           gh api "repos/$repo/actions/jobs/159190763192" > "$work/job.json"
