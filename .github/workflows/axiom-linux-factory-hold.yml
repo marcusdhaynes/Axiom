@@ -1,0 +1,101 @@
+name: Axiom Linux factory exact release HOLD (read only)
+on:
+  push:
+    branches: [verify/axiom-linux-factory-release-hold]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact run and artifact metadata; download immutable ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=marcusdhaynes/Axiom
+          work="$RUNNER_TEMP/axiom-hold"
+          mkdir -p "$work"
+          test "$(git rev-parse HEAD~2)" = 61d1fc143134cda794ba1044a288f1684232c617
+          test "$(git diff --name-only 61d1fc143134cda794ba1044a288f1684232c617 HEAD | sort)" = "$(printf '%s\n' .github/workflows/axiom-linux-factory-hold.yml linux-factory-candidate/PUBLICATION-HOLD.md)"
+          gh api "repos/$repo/actions/runs/51510584338" > "$work/run.json"
+          gh api "repos/$repo/actions/jobs/159190763192" > "$work/job.json"
+          jq -e '.id==51510584338 and .head_sha=="61d1fc143134cda794ba1044a288f1684232c617" and .head_branch=="verify/axiom-linux-appimage" and .status=="completed" and .conclusion=="success"' "$work/run.json"
+          jq -e '.id==159190763192 and .run_id==51510584338 and .status=="completed" and .conclusion=="success"' "$work/job.json"
+          for spec in '17739445887 qualified-linux-x86_64-offline-factory 80980353 fd752bf1a32e1cee4f77463b512ad9c4008bd0e5482cb59e463b67568a469a2e app' '17739860047 axiom-linux-evidence 107008 f02747565746a433f4fa474640d04cf1f1f7d3b21c5ab188d9b292ab80dea6fc evidence'; do
+            read -r id name size digest stem <<< "$spec"
+            gh api "repos/$repo/actions/artifacts/$id" > "$work/$stem.json"
+            jq -e --argjson id "$id" --arg name "$name" --argjson size "$size" --arg digest "sha256:$digest" '.id==$id and .name==$name and .size_in_bytes==$size and .digest==$digest and .expired==false and .workflow_run.id==51510584338 and .workflow_run.head_sha=="61d1fc143134cda794ba1044a288f1684232c617"' "$work/$stem.json"
+            gh api "repos/$repo/actions/artifacts/$id/zip" > "$work/$stem.zip"
+            test "$(stat -c %s "$work/$stem.zip")" = "$size"
+            echo "$digest  $work/$stem.zip" | sha256sum -c -
+          done
+      - name: Inspect exact bytes without rebuilding
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/axiom-hold"
+          python3 - "$work" <<'PY'
+          import hashlib, pathlib, struct, sys, zipfile
+          work=pathlib.Path(sys.argv[1]); name='Axiom-linux-x86_64-unsigned.AppImage'
+          expected='d697a350238272b750254d48a660fb83f1cb121fb56eccf42e1aabcb4bdd4b46'
+          with zipfile.ZipFile(work/'app.zip') as z:
+              assert z.namelist()==[name],z.namelist()
+              assert z.getinfo(name).file_size==81660408
+              b=z.read(name)
+          assert len(b)==81660408 and hashlib.sha256(b).hexdigest()==expected
+          assert b[:4]==b'\x7fELF' and b[4:6]==b'\x02\x01' and b[8:11]==b'AI\x02'
+          assert struct.unpack_from('<H',b,18)[0]==62
+          (work/name).write_bytes(b)
+          (work/name).chmod(0o700)
+          with zipfile.ZipFile(work/'evidence.zip') as z:
+              names=z.namelist(); assert len(names)==6 and len(set(names))==6
+              assert all('/' not in n and '\\' not in n and n not in ('.','..') for n in names),names
+              assert {'exact-sha256.txt','extracted-binary-sha256.txt','appimage-files.txt','synthetic.bmp','visible-before.png','visible-restored.png'}==set(names),names
+              assert z.read('exact-sha256.txt').decode().split()[0]==expected
+              assert hashlib.sha256(z.read('synthetic.bmp')).hexdigest()=='dc21fb1cb43758c07418287d9bc21768a7439ebdd1458533a999a1862e586337'
+              (work/'binary.sha').write_text(z.read('extracted-binary-sha256.txt').decode().split()[0])
+              assert all(z.read(n).startswith(b'\x89PNG\r\n\x1a\n') for n in ('visible-before.png','visible-restored.png'))
+          print('Exact ZIP and direct AppImage bytes / evidence verified: 81660408 bytes, ELF x86_64 Type 2',expected)
+          PY
+          file "$work/Axiom-linux-x86_64-unsigned.AppImage"
+          readelf -h "$work/Axiom-linux-x86_64-unsigned.AppImage"
+          mkdir "$work/extracted"
+          cd "$work/extracted"
+          # Extract only the already-qualified, hash-pinned artifact in loopback-only namespace.
+          owner="$(id -un)"
+          sudo unshare --net bash -c 'set -eu; test "$(ip -o link show | wc -l)" = 1; runuser -u "$1" -- "$2" --appimage-extract >/dev/null' sandbox "$owner" "$work/Axiom-linux-x86_64-unsigned.AppImage"
+          test -x squashfs-root/AppRun
+          binary=squashfs-root/usr/bin/axiom-factory
+          file "$binary"
+          readelf -h "$binary"
+          echo "$(cat "$work/binary.sha")  $binary" | sha256sum -c -
+          python3 - "$binary" "$GITHUB_WORKSPACE" <<'PY'
+          import pathlib,sys
+          data=pathlib.Path(sys.argv[1]).read_bytes(); root=pathlib.Path(sys.argv[2])
+          for p in ('index.html','codec.mjs','jpeg-engine.mjs','manifest.webmanifest','icon.svg'):
+              assert (root/p).read_bytes() in data,p
+          app=(root/'app.js').read_text().replace("if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});","// Native immutable factory has no service worker.")
+          assert app.encode() in data
+          print('Exact embedded original HTML, codec, JPEG engine, manifest, icon and native application script confirmed')
+          PY
+          echo 'd697a350238272b750254d48a660fb83f1cb121fb56eccf42e1aabcb4bdd4b46  '"$work/Axiom-linux-x86_64-unsigned.AppImage" | sha256sum -c -
+      - name: Verify unique proposed release tag is unused; hold only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=marcusdhaynes/Axiom
+          tag=linux-factory-v1.0.0-61d1fc1
+          for endpoint in "repos/$repo/git/ref/tags/$tag" "repos/$repo/releases/tags/$tag"; do
+            if gh api "$endpoint" > "$RUNNER_TEMP/tag-lookup.json" 2>"$RUNNER_TEMP/tag-lookup.err"; then
+              echo "Conflict: existing tag or release at $endpoint; no overwrite." >&2
+              exit 1
+            fi
+            grep -q 'HTTP 404' "$RUNNER_TEMP/tag-lookup.err" || { cat "$RUNNER_TEMP/tag-lookup.err"; exit 1; }
+          done
+          echo 'PASS held exact Linux x86_64 unsigned offline factory; no release/tag/upload mutation, updater or notarization claim.'
