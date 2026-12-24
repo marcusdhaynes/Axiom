@@ -39,7 +39,7 @@ final class AxiomContentUpdater {
  }}
  synchronized void rollback(){String bad=prefs.getString("pending",null);Set<String> q=new HashSet<>(prefs.getStringSet("quarantine",Collections.emptySet()));
  if(bad!=null)q.add(bad);prefs.edit().putStringSet("quarantine",q).remove("pending").remove("booted").remove("etag").commit();bootPending=null;bootSlot=null;}
- void resume(){foreground=true;checkAsync();} void pause(){foreground=false;transport.cancel();}
+ void resume(){foreground=true;checkAsync();} void fixtureForeground(){if(transport instanceof HttpsTransport)throw new SecurityException("fixture only");foreground=true;} void pause(){foreground=false;transport.cancel();}
  synchronized void checkAsync(){if(pin.isEmpty()||!foreground||running)return;running=true;
  new Thread(()->{try{
  ConnectivityManager cm=(ConnectivityManager)ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
