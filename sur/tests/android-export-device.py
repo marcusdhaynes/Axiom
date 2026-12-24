@@ -5,15 +5,16 @@ import pathlib
 import re
 import subprocess
 import sys
+import struct
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 
 PKG = "com.somniel.axiom.android"
 ACTIVITY = PKG + "/com.somniel.sur.axiom.MainActivity"
-INPUT = "axiom-sur-input.txt"
+INPUT = "axiom-sur-input.bmp"
 PACKED = INPUT + ".axm"
-OUTPUT = "axiom-sur-restored.txt"
+OUTPUT = "axiom-sur-restored.bmp"
 
 def adb(*args, check=True):
     return subprocess.run(["adb", *args], check=check, capture_output=True, text=True).stdout
@@ -96,7 +97,8 @@ def verify_candidate_native_save():
 
 assert adb("get-serialno").strip().startswith("emulator-"), "Refusing physical or non-local device"
 assert "package:" not in adb("shell","pm","path",PKG,check=False), "Need clean disposable emulator"
-fixture = b"Axiom exact native export fixture.\n"*128
+pixels = bytes([31, 91, 197]) * (32*32)
+fixture = struct.pack("<2sIHHI",b"BM",54+len(pixels),0,0,54) + struct.pack("<IiiHHIIiiII",40,32,32,1,24,0,len(pixels),0,0,0,0) + pixels
 try:
     with tempfile.TemporaryDirectory() as td:
         src=pathlib.Path(td)/INPUT
@@ -150,7 +152,7 @@ try:
         verify_candidate_native_save()
         if baseline:
             # Also compress a new file after the in-place upgrade; use distinct names.
-            next_name="axiom-sur-upgraded.txt"
+            next_name="axiom-sur-upgraded.bmp"
             next_path=pathlib.Path(td)/next_name
             next_path.write_bytes(fixture)
             adb("push",str(next_path),"/sdcard/Download/"+next_name)
