@@ -1,0 +1,107 @@
+# One-time exact immutable Windows fallback publication. No Android/main changes.
+name: Publish exact qualified Axiom Windows fallback (one-time)
+on:
+  push:
+    branches: [verify/axiom-windows-artifact-audit]
+    paths: ['.github/workflows/publish-exact-axiom-windows.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: axiom-win-factory-one-time-9c9f6c5
+  cancel-in-progress: false
+jobs:
+  exact-one-time:
+    if: github.repository == 'marcusdhaynes/Axiom' && github.ref == 'refs/heads/verify/axiom-windows-artifact-audit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: windows-factory-v1.0.0-9c9f6c5
+      SOURCE: 9c9f6c5ffe8b9077258088fad9e2e08ad30fbf02
+      EXE: Axiom-windows-x64-unsigned-portable.exe
+    steps:
+      - name: Pin exact source, job and artifact; verify no existing tag or release
+        run: |
+          set -euo pipefail
+          gh api repos/marcusdhaynes/Axiom/actions/runs/51491845189 > run.json
+          gh api repos/marcusdhaynes/Axiom/actions/jobs/159129364470 > job.json
+          gh api repos/marcusdhaynes/Axiom/actions/artifacts/17729029307 > artifact.json
+          gh api repos/marcusdhaynes/Axiom/actions/runs/51493158476 > auditrun.json
+          gh api repos/marcusdhaynes/Axiom/actions/jobs/159133660751 > auditjob.json
+          gh api "repos/marcusdhaynes/Axiom/git/matching-refs/tags/$TAG" > refs.json
+          gh api --paginate --slurp repos/marcusdhaynes/Axiom/releases > releases.json
+          gh api repos/marcusdhaynes/Axiom/actions/artifacts/17729029307/zip > exact.zip
+          python - <<'PY'
+          import hashlib,json,os,pathlib,struct,zipfile
+          load=lambda p:json.loads(pathlib.Path(p).read_text())
+          run,job,a=load('run.json'),load('job.json'),load('artifact.json')
+          source,tag,exe=os.environ['SOURCE'],os.environ['TAG'],os.environ['EXE']
+          auditrun,auditjob=load('auditrun.json'),load('auditjob.json')
+          audithead='71a99cf429581007dac4bea9b56675f8d8c50a0a'
+          assert auditrun['id']==51493158476 and auditrun['head_sha']==audithead and auditrun['head_branch']=='verify/axiom-windows-artifact-audit' and auditrun['conclusion']=='success'
+          assert auditjob['id']==159133660751 and auditjob['run_id']==auditrun['id'] and auditjob['head_sha']==audithead and auditjob['conclusion']=='success'
+          for name in ['Download pinned action artifact only','Validate pinned source assets, license, archive tree and PE']:
+              assert any(s['name']==name and s['conclusion']=='success' for s in auditjob['steps']),name
+          assert run['id']==51491845189 and run['head_sha']==source and run['head_branch']=='verify/axiom-windows-factory' and run['conclusion']=='success'
+          assert job['id']==159129364470 and job['run_id']==run['id'] and job['head_sha']==source and job['conclusion']=='success'
+          for name in ['Build embedded candidate (no install or release)','Pin and isolate candidate single EXE','Isolate EXE and installed WebView2 runtime from network; verify factory window and clean exit','Save qualified unsigned candidate for review only (no release)']:
+              assert any(s['name']==name and s['conclusion']=='success' for s in job['steps']),name
+          assert a['id']==17729029307 and a['name']=='qualified-windows-factory-only' and not a['expired'] and a['workflow_run']['id']==run['id'] and a['workflow_run']['head_sha']==source
+          assert not load('refs.json'),'Tag prefix already exists: refusing'
+          assert not any(r['tag_name']==tag for page in load('releases.json') for r in page),'Release (including draft) already exists: refusing'
+          h=lambda b:hashlib.sha256(b).hexdigest()
+          z=pathlib.Path('exact.zip').read_bytes()
+          assert len(z)==2934859 and h(z)=='f2bdeb3390ed763a12e41df8555f9f0ec714b7485a8c8a5a76e4bb3b3b36dff7'
+          assert a['size_in_bytes']==len(z) and a['digest']=='sha256:'+h(z)
+          with zipfile.ZipFile('exact.zip') as zh:
+              assert zh.namelist()==[exe] and zh.getinfo(exe).file_size==10061312
+              x=zh.read(exe)
+          assert len(x)==10061312 and h(x)=='5dc22b5e3e20109817041853815575929414ca9dc589bb7206724e4c3affd273'
+          pe=struct.unpack_from('<I',x,0x3c)[0]
+          assert x[:2]==b'MZ' and x[pe:pe+4]==b'PE\0\0' and struct.unpack_from('<H',x,pe+4)[0]==0x8664
+          opt=pe+24; assert struct.unpack_from('<H',x,opt)[0]==0x20b and struct.unpack_from('<II',x,opt+112+8*4)==(0,0)
+          pathlib.Path(exe).write_bytes(x)
+          pathlib.Path(exe+'.sha256').write_text(h(x)+'  '+exe+'\n')
+          PY
+      - name: Create unique unsigned Windows fallback draft and verify uploaded asset bytes
+        run: |
+          set -euo pipefail
+          # No clobber, no existing tag, no latest, no Android assets.
+          gh release create "$TAG" --repo marcusdhaynes/Axiom --target "$SOURCE" --draft --prerelease --latest=false --title "Axiom Windows x64 portable fallback (unsigned)" --notes "Unsigned single-file Windows offline compression fallback; Windows WebView2 runtime required; SmartScreen may warn. Actual synthetic BMP file compression and byte-exact restoration, origin/path security and close/relaunch verified in GitHub Actions run 51491845189. No automatic desktop updater. This is not an installer, signed release, or SUR update channel."
+          gh release upload "$TAG" "$EXE" "$EXE.sha256" --repo marcusdhaynes/Axiom
+          gh release view "$TAG" --repo marcusdhaynes/Axiom --json isDraft,isPrerelease,tagName,targetCommitish,assets > draft.json
+          python - <<'PY'
+          import json,os
+          r=json.load(open('draft.json')); exe=os.environ['EXE']
+          assert r['isDraft'] and r['isPrerelease'] and r['tagName']==os.environ['TAG'] and r['targetCommitish']==os.environ['SOURCE']
+          assert {a['name'] for a in r['assets']}=={exe,exe+'.sha256'}
+          assert next(a['size'] for a in r['assets'] if a['name']==exe)==10061312
+          PY
+          mkdir draft-download
+          gh release download "$TAG" --repo marcusdhaynes/Axiom --pattern "$EXE" --pattern "$EXE.sha256" --dir draft-download
+          (cd draft-download && sha256sum --check "$EXE.sha256")
+          cmp "$EXE" "draft-download/$EXE"
+          cmp "$EXE.sha256" "draft-download/$EXE.sha256"
+      - name: Publish only the verified draft (pre-release, not latest), independently verify public bytes
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo marcusdhaynes/Axiom --draft=false --prerelease --latest=false
+          gh release view "$TAG" --repo marcusdhaynes/Axiom --json isDraft,isPrerelease,tagName,assets,url > public.json
+          python - <<'PY'
+          import json,os
+          r=json.load(open('public.json')); exe=os.environ['EXE']
+          assert not r['isDraft'] and r['isPrerelease'] and r['tagName']==os.environ['TAG']
+          assert {a['name'] for a in r['assets']}=={exe,exe+'.sha256'}
+          PY
+          mkdir public-download
+          for f in "$EXE" "$EXE.sha256"; do
+            curl --fail --location --silent --show-error --retry 3 "https://github.com/marcusdhaynes/Axiom/releases/download/$TAG/$f" --output "public-download/$f"
+          done
+          (cd public-download && sha256sum --check "$EXE.sha256")
+          cmp "$EXE" "public-download/$EXE"
+          cmp "$EXE.sha256" "public-download/$EXE.sha256"
+          printf 'Verified public unsigned Axiom Windows fallback, exact SHA256: %s\n' "$(sha256sum "$EXE")"
