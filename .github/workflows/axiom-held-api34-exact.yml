@@ -1,0 +1,53 @@
+name: Axiom exact held APK Android14 qualification
+on:
+  push:
+    branches: [verify/axiom-held-apk-api34]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-held-android14:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {ref: '926de1af6154105723f94a025c98ec76df6e317c',persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-unactivated-v2-held-api36
+          run-id: 51491743858
+          github-token: ${{ github.token }}
+          repository: marcusdhaynes/Axiom
+          path: held
+      - uses: android-actions/setup-android@v4
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - name: Verify exact held APK and official baseline
+        run: |
+          set -euo pipefail
+          echo 'f6bef67cb02109e4a0a20c9f02d9025deb8bba9f61c4da142da96c4bb4ddbb17  held/Axiom-unactivated-v2-held.apk' | sha256sum -c -
+          test "$(cat held/source-commit.txt)" = 926de1af6154105723f94a025c98ec76df6e317c
+          mkdir baseline
+          curl --fail --location --retry 2 --proto '=https' -o baseline/Axiom-Android.apk https://github.com/marcusdhaynes/Axiom/releases/download/v0.1.20/Axiom-Android.apk
+          echo '68c5046da3706f68b9d7c195417e64fbe36e5079f676d86c8593c7b275043b25  baseline/Axiom-Android.apk' | sha256sum -c -
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          for file in baseline/Axiom-Android.apk held/Axiom-unactivated-v2-held.apk; do
+            "$TOOLS/apksigner" verify --verbose --print-certs "$file" | tee /tmp/cert.txt
+            grep -qi 'certificate SHA-256 digest: ab05e56f5828a36dfe9433a630ffcbf5b6c5639b146b21d0e7f7e06a80fedc67' /tmp/cert.txt
+            grep -q 'Verified using v2 scheme.*: true' /tmp/cert.txt
+            grep -q 'Verified using v3 scheme.*: true' /tmp/cert.txt
+            "$TOOLS/aapt" dump badging "$file" | sed -n '1p' | grep "name='com.somniel.axiom.android'"
+          done
+          "$TOOLS/aapt" dump badging held/Axiom-unactivated-v2-held.apk | sed -n '1p' | grep "versionCode='72'"
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: python3 sur/tests/android-export-device.py held/Axiom-unactivated-v2-held.apk baseline/Axiom-Android.apk
