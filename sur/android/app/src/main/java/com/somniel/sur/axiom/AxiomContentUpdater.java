@@ -11,7 +11,7 @@ final class AxiomContentUpdater {
  interface Transport { Response get(String route,String etag,int limit) throws Exception; void cancel(); }
  static final class Response {final int status;final byte[] body;final String etag;Response(int s,byte[] b,String e){status=s;body=b;etag=e;}}
  final Context ctx; final SharedPreferences prefs; final File root; final String pin; final Transport transport; final LongSupplier clock;
- private volatile boolean foreground, running; private volatile File bootSlot; private volatile String bootPending;
+ private volatile boolean foreground, running; private volatile long generation; private volatile File bootSlot; private volatile String bootPending;
  AxiomContentUpdater(Context c){this(c,PRODUCTION_PIN,new HttpsTransport(),System::currentTimeMillis,"axiom-sur-v2");}
  // Injected dependencies only used by native instrumentation; not exposed to WebView or intents.
  AxiomContentUpdater(Context c,String p,Transport t,LongSupplier now,String directory){
@@ -39,7 +39,7 @@ final class AxiomContentUpdater {
  }}
  synchronized void rollback(){String bad=prefs.getString("pending",null);Set<String> q=new HashSet<>(prefs.getStringSet("quarantine",Collections.emptySet()));
  if(bad!=null)q.add(bad);prefs.edit().putStringSet("quarantine",q).remove("pending").remove("booted").remove("etag").commit();bootPending=null;bootSlot=null;}
- void resume(){foreground=true;checkAsync();} void fixtureForeground(){if(transport instanceof HttpsTransport)throw new SecurityException("fixture only");foreground=true;} void pause(){foreground=false;transport.cancel();}
+ synchronized void resume(){if(!foreground)generation++;foreground=true;checkAsync();} synchronized void fixtureForeground(){if(transport instanceof HttpsTransport)throw new SecurityException("fixture only");if(!foreground)generation++;foreground=true;} synchronized void pause(){foreground=false;generation++;transport.cancel();} boolean alive(long token){return foreground&&token==generation;}
  synchronized void checkAsync(){if(pin.isEmpty()||!foreground||running)return;running=true;
  new Thread(()->{try{
  ConnectivityManager cm=(ConnectivityManager)ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -47,14 +47,14 @@ final class AxiomContentUpdater {
  check(cm==null||cm.isActiveNetworkMetered(),bm!=null&&bm.isCharging());
  }catch(Exception ignored){}finally{running=false;}},"axiom-content-v2").start();}
  String check(boolean metered,boolean charging) throws Exception {
- if(pin.isEmpty())return "disabled";if(!foreground)return "closed";
+ if(pin.isEmpty())return "disabled";if(!foreground)return "closed";final long token=generation;
  if(prefs.contains("pending"))return "pending";
  long now=clock.getAsLong(),last=prefs.getLong("last",-1);
  if(last>=0&&now-last<THROTTLE)return "throttled";
  prefs.edit().putLong("last",now).commit();
  try{
   Response r=transport.get("stable.json",prefs.getString("etag",null),256*1024);
-  if(!foreground)return "cancelled";if(r.status==304)return "unchanged";if(r.status!=200)return "manifest-http";
+  if(!alive(token))return "cancelled";if(r.status==304)return "unchanged";if(r.status!=200)return "manifest-http";
   JSONObject m=new JSONObject(new String(r.body,StandardCharsets.UTF_8));
   if(!verify(m)||!valid(m))return "untrusted";
   String id=m.getString("releaseId");int build=m.getInt("buildNumber");
@@ -66,21 +66,21 @@ final class AxiomContentUpdater {
    if(!good(new File(objects,h),f)&&!missing.containsKey(h)){missing.put(h,f);delta+=f.getLong("sizeBytes");}}
   if(metered&&delta>METERED_MAX||delta>OBJECT_MAX&&(metered||!charging))return "deferred";
   for(Map.Entry<String,JSONObject> e:missing.entrySet()){
-   String h=e.getKey();JSONObject f=e.getValue();if(!foreground)return "cancelled";
+   String h=e.getKey();JSONObject f=e.getValue();if(!alive(token))return "cancelled";
    Response o=transport.get("objects/"+h,null,f.getInt("sizeBytes"));
-   if(!foreground)return "cancelled";if(o.status!=200||o.body.length!=f.getInt("sizeBytes")||!SurUpdater.sha256(o.body).equals(h))return "corrupt";
+   if(!alive(token))return "cancelled";if(o.status!=200||o.body.length!=f.getInt("sizeBytes")||!SurUpdater.sha256(o.body).equals(h))return "corrupt";
    File dst=new File(objects,h),tmp=new File(objects,h+".tmp");Files.write(tmp.toPath(),o.body);
    Files.move(tmp.toPath(),dst.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
   }
-  if(!foreground)return "cancelled";
+  if(!alive(token))return "cancelled";
   File slots=new File(root,"slots"),dst=new File(slots,id),tmp=new File(slots,id+".staging");
   if(dst.exists())return "slot-exists";deleteTree(tmp);if(!tmp.mkdir())throw new IOException("mkdir");
   for(int i=0;i<files.length();i++){JSONObject f=files.getJSONObject(i);File src=new File(objects,f.getString("sha256"));
    if(!good(src,f))return "cache-corrupt";Files.copy(src.toPath(),new File(tmp,f.getString("path")).toPath());}
-  if(!foreground){deleteTree(tmp);return "cancelled";}
-  Files.write(new File(tmp,".complete").toPath(),r.body);Files.move(tmp.toPath(),dst.toPath(),StandardCopyOption.ATOMIC_MOVE);
-  prefs.edit().putString("pending",id).putInt("pendingBuild",build).putInt("highest",build).putString("etag",r.etag).putBoolean("booted",false).commit();return "staged";
- }catch(Exception e){return foreground?"error":"cancelled";}
+  if(!alive(token)){deleteTree(tmp);return "cancelled";}
+  synchronized(this){if(!alive(token)){deleteTree(tmp);return "cancelled";}Files.write(new File(tmp,".complete").toPath(),r.body);Files.move(tmp.toPath(),dst.toPath(),StandardCopyOption.ATOMIC_MOVE);
+  prefs.edit().putString("pending",id).putInt("pendingBuild",build).putInt("highest",build).putString("etag",r.etag).putBoolean("booted",false).commit();return "staged";}
+ }catch(Exception e){return alive(token)?"error":"cancelled";}
  }
  static void deleteTree(File f)throws IOException {if(f.isDirectory()){File[] children=f.listFiles();if(children!=null)for(File c:children)deleteTree(c);}if(f.exists()&&!f.delete())throw new IOException("delete");}
  static boolean good(File file,JSONObject f)throws Exception{return file.isFile()&&file.length()==f.getLong("sizeBytes")&&SurUpdater.sha256(Files.readAllBytes(file.toPath())).equals(f.getString("sha256"));}
