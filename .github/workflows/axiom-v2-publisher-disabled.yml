@@ -1,0 +1,29 @@
+name: Axiom disabled v2 publisher qualification
+on:
+  push:
+    branches: [verify/axiom-v2-publisher-disabled]
+  pull_request:
+    branches: [main]
+    paths: ['sur/v2/**','.github/workflows/axiom-v2-publisher-disabled.yml']
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with: {node-version: '24'}
+      - name: Build exact current Axiom interface without worker
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false --ignore-scripts purejsimage@0.18.0 esbuild@0.25.12
+          ./node_modules/.bin/esbuild jpeg-engine.src.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=jpeg-engine.mjs --legal-comments=inline
+          node test.mjs
+          node test-jpeg.mjs
+          mkdir sur/v2-fixture-interface
+          cp index.html app.js codec.mjs jpeg-engine.mjs manifest.webmanifest icon.svg sur/v2-fixture-interface/
+          cp node_modules/purejsimage/LICENSE sur/v2-fixture-interface/LICENSE-purejsimage.txt
+          node --test sur/v2/publisher.test.mjs
