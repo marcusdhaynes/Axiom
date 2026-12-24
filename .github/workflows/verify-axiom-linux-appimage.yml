@@ -1,0 +1,101 @@
+name: Axiom Linux x86_64 offline AppImage candidate
+on:
+  push:
+    branches: [verify/axiom-linux-appimage]
+    paths: ['linux-factory-candidate/**','.github/workflows/verify-axiom-linux-appimage.yml']
+permissions:
+  contents: read
+jobs:
+  linux-ubuntu22:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - name: Documented Linux and WebKitGTK WebDriver dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libfuse2 patchelf webkit2gtk-driver xvfb xauth
+          command -v WebKitWebDriver
+          rustc --version
+          ldd --version | head -1
+      - name: Exact original codec and regression suites
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts purejsimage@0.18.0 esbuild@0.25.12
+          npx --no-install esbuild jpeg-engine.src.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=jpeg-engine.mjs --legal-comments=inline
+          node test.mjs
+          node test-jpeg.mjs
+          sha256sum index.html app.js codec.mjs jpeg-engine.mjs node_modules/purejsimage/LICENSE
+      - name: Standard Tauri x86_64 AppImage packaging and native guards
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          cd linux-factory-candidate
+          npx --yes @tauri-apps/cli@2 icon ../icon.svg
+          cargo test --release --manifest-path src-tauri/Cargo.toml factory_tests
+          npx --yes @tauri-apps/cli@2 build --bundles appimage --ci
+          mkdir -p dist
+          mapfile -t a < <(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -type f)
+          test "${#a[@]}" = 1
+          cp "${a[0]}" dist/Axiom-linux-x86_64-unsigned.AppImage
+          chmod +x dist/Axiom-linux-x86_64-unsigned.AppImage
+      - name: Exact artifact digest, ELF architecture and extracted embedded source/license
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/single-axiom" "$RUNNER_TEMP/axiom-evidence" "$RUNNER_TEMP/appimage-extract"
+          cp linux-factory-candidate/dist/Axiom-linux-x86_64-unsigned.AppImage "$RUNNER_TEMP/single-axiom/"
+          exact="$RUNNER_TEMP/single-axiom/Axiom-linux-x86_64-unsigned.AppImage"
+          sha256sum "$exact" | tee "$RUNNER_TEMP/axiom-evidence/exact-sha256.txt"
+          stat -c '%s bytes' "$exact"
+          python - "$exact" <<'PY'
+          import sys,struct,pathlib
+          b=pathlib.Path(sys.argv[1]).read_bytes()[:64]
+          assert b[:4]==b'\x7fELF' and b[4:6]==b'\x02\x01' and b[8:11]==b'AI\x02'
+          assert struct.unpack_from('<H',b,18)[0]==62
+          print('Verified ELF x86_64 type-2 AppImage')
+          PY
+          cd "$RUNNER_TEMP/appimage-extract"
+          "$exact" --appimage-extract > "$RUNNER_TEMP/axiom-evidence/appimage-files.txt"
+          test -x squashfs-root/AppRun
+          binary="$(find squashfs-root/usr/bin -maxdepth 1 -type f -name axiom-factory)"
+          test -n "$binary"
+          file "$binary"
+          sha256sum "$binary" > "$RUNNER_TEMP/axiom-evidence/extracted-binary-sha256.txt"
+          python - "$binary" "$GITHUB_WORKSPACE" <<'PY'
+          import sys,pathlib
+          b=pathlib.Path(sys.argv[1]).read_bytes();root=pathlib.Path(sys.argv[2])
+          for p in ('index.html','codec.mjs','jpeg-engine.mjs','manifest.webmanifest','icon.svg','node_modules/purejsimage/LICENSE'):
+            assert (root/p).read_bytes() in b,p
+          src=(root/'app.js').read_text().replace("if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});","// Native immutable factory has no service worker.")
+          assert src.encode() in b
+          print('All explicit embedded source, codec and license bytes verified.')
+          PY
+      - name: Exact AppImage real offline WebKitGTK download roundtrip and reopen
+        run: |
+          set -eu
+          owner="$(id -un)"
+          exact="$RUNNER_TEMP/single-axiom/Axiom-linux-x86_64-unsigned.AppImage"
+          profile="$RUNNER_TEMP/axiom-isolated-home"
+          mkdir -p "$profile/Downloads" "$profile/.config" "$profile/.local/share"
+          printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n' > "$profile/.config/user-dirs.dirs"
+          sudo unshare --net bash -c '
+            set -eu; ip link set lo up; ip -brief address; test "$(ip -o link show | wc -l)" = 1
+            runuser -u "$1" -- env HOME="$2" XDG_CONFIG_HOME="$2/.config" XDG_DATA_HOME="$2/.local/share" PATH="$3" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node "$4" "$5" "$6"
+          ' sandbox "$owner" "$profile" "$PATH" "$GITHUB_WORKSPACE/linux-factory-candidate/linux-proof.mjs" "$exact" "$RUNNER_TEMP/axiom-evidence"
+          sha256sum --check "$RUNNER_TEMP/axiom-evidence/exact-sha256.txt"
+      - name: Runtime evidence and extracted payload manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: axiom-linux-evidence
+          path: ${{ runner.temp }}/axiom-evidence/
+          if-no-files-found: ignore
+      - name: Retain qualified unsigned AppImage only for parent
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualified-linux-x86_64-offline-factory
+          path: linux-factory-candidate/dist/Axiom-linux-x86_64-unsigned.AppImage
+          if-no-files-found: error

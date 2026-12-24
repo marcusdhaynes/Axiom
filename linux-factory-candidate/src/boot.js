@@ -1,0 +1,1 @@
+if(location.protocol==='tauri:'&&location.hostname==='localhost')location.replace('sur://localhost/index.html');
