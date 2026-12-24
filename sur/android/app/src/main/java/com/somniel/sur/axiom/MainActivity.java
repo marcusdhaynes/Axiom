@@ -11,7 +11,7 @@ import org.json.JSONObject;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 public class MainActivity extends Activity {
-  private WebView web; private SurUpdater sur; private final Handler h=new Handler(Looper.getMainLooper());
+  private WebView web; private AxiomContentUpdater sur; private final Handler h=new Handler(Looper.getMainLooper());
   private ValueCallback<Uri[]> picker;
   private static final String ORIGIN="https://appassets.androidplatform.net";
   private static final String LEGACY_ASSET_PREFIX="/assets/";
@@ -20,11 +20,11 @@ public class MainActivity extends Activity {
   private String exportAdapter="";
   private boolean documentStartAdapter;
   @Override protected void onCreate(Bundle b){ super.onCreate(b);
-    sur=new SurUpdater(this); sur.onBoot();
+    sur=new AxiomContentUpdater(this); sur.onBoot();
     web=new WebView(this); setContentView(web);
     WebSettings s=web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
     s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setMediaPlaybackRequiresUserGesture(false);
-    s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+    s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setBlockNetworkLoads(true); s.setJavaScriptCanOpenWindowsAutomatically(false); s.setSupportMultipleWindows(false);
     installExportBridge();
     web.setWebChromeClient(new WebChromeClient(){
       @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams p){
@@ -32,16 +32,18 @@ public class MainActivity extends Activity {
         try{ startActivityForResult(p.createIntent(),42); return true; }
         catch(Exception e){ picker=null; return false; } }
       @Override public void onPermissionRequest(final PermissionRequest r){
-        runOnUiThread(()->r.grant(r.getResources())); } });
+        runOnUiThread(r::deny); } });
     // Old native release registered a service worker on this exact origin.
     // Supply locally verified SUR bytes for its fetches too; retire its script
     // without clearing the origin's storage or opening new storage access.
     ServiceWorkerController workers=ServiceWorkerController.getInstance();
+    workers.getServiceWorkerWebSettings().setBlockNetworkLoads(true);
     workers.setServiceWorkerClient(new ServiceWorkerClient(){
       @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r){ return localResponse(r); }
     });
     web.setWebViewClient(new WebViewClient(){
       @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){ return localResponse(r); }
+      @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return !isOwnOrigin(r.getUrl())||!r.getUrl().getPath().equals(LEGACY_ASSET_PREFIX+"index.html");}
       @Override public void onPageFinished(WebView v,String u){
         if(!documentStartAdapter&&isOwnOrigin(Uri.parse(u))&&!exportAdapter.isEmpty())
           v.evaluateJavascript(exportAdapter,null);
@@ -49,7 +51,7 @@ public class MainActivity extends Activity {
     });
     boolean tv=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION;
     web.loadUrl(ORIGIN+LEGACY_ASSET_PREFIX+"index.html"+(tv?"?sur-tv=1":""));
-    sur.checkAsync(); }
+    }
   @Override protected void onActivityResult(int q,int c,Intent d){ super.onActivityResult(q,c,d);
     if(q==42&&picker!=null){ picker.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d)); picker=null; }
     if(q==SAVE&&pendingExport!=null){
@@ -110,9 +112,10 @@ public class MainActivity extends Activity {
   }
   private WebResourceResponse localResponse(WebResourceRequest request){
     Uri uri=request.getUrl();
-    if(!isOwnOrigin(uri))return null;
+    if(!isOwnOrigin(uri))return notFound();
     String incoming=uri.getPath();
     if(incoming==null||!incoming.startsWith(LEGACY_ASSET_PREFIX))return notFound();
+    if(!"GET".equals(request.getMethod()))return notFound();
     String file=incoming.substring(LEGACY_ASSET_PREFIX.length());
     if(file.isEmpty())file="index.html";
     for(String part:file.split("/"))if(part.equals(".")||part.equals("..")||part.indexOf((char)92)>=0)return notFound();
@@ -133,14 +136,22 @@ public class MainActivity extends Activity {
         if(f.getCanonicalPath().startsWith(slot.getCanonicalPath()+File.separator)&&f.isFile())
           return resp(mime(path),new FileInputStream(f));
       }
+      if(slot!=null)return notFound();
+      if(!AxiomContentUpdater.FILES.contains(file))return notFound();
       return resp(mime(path),getAssets().open("www"+path));
     }catch(Exception e){return notFound();}
   }
-  void scheduleHealth(){ h.postDelayed(()->web.evaluateJavascript(
-      "(document.readyState!=='loading'&&!!document.body&&document.body.children.length>0)",ok->{
-        if("true".equals(ok)) sur.healthOk(); else { sur.rollback(); web.reload(); } }),Math.min(sur.healthTimeoutMs(),8000)); }
-  @Override protected void onResume(){ super.onResume(); if(sur!=null) sur.checkAsync(); }
-  static WebResourceResponse resp(String m,InputStream in){ return new WebResourceResponse(m,"utf-8",in); }
+  void scheduleHealth(){ 
+    if(!sur.provisional())return;
+    web.evaluateJavascript("(async()=>{try{const c=await import('./codec.mjs');const a=new Uint8Array([1,2,3,4]);const b=await c.unpack(await c.pack('health.bin',a));window.__axiomV2Healthy=!!document.getElementById('drop')&&!!window.AxiomSurSave&&b.data.every((x,i)=>x===a[i])&&b.data.length===a.length;}catch(e){window.__axiomV2Healthy=false}})()",null);
+    h.postDelayed(()->web.evaluateJavascript("window.__axiomV2Healthy===true",ok->{
+      if("true".equals(ok))sur.healthOk(); else {sur.rollback();sur.onBoot();web.reload();}
+    }),8000);
+  }
+  @Override protected void onResume(){super.onResume();if(sur!=null)sur.resume();}
+  @Override protected void onPause(){if(sur!=null)sur.pause();super.onPause();}
+  @Override protected void onDestroy(){h.removeCallbacksAndMessages(null);if(sur!=null)sur.pause();super.onDestroy();}
+  static WebResourceResponse resp(String m,InputStream in){ WebResourceResponse r=new WebResourceResponse(m,"utf-8",in);Map<String,String> hdr=new HashMap<>();hdr.put("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; manifest-src 'self'");hdr.put("X-Content-Type-Options","nosniff");hdr.put("Cache-Control","no-store");r.setResponseHeaders(hdr);return r; }
   static String mime(String p){ String x=p.toLowerCase();
     if(x.endsWith(".html"))return"text/html"; if(x.endsWith(".js")||x.endsWith(".mjs"))return"text/javascript";
     if(x.endsWith(".css"))return"text/css"; if(x.endsWith(".json")||x.endsWith(".webmanifest"))return"application/json";
