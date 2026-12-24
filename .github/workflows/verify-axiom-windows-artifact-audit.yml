@@ -61,6 +61,10 @@ jobs:
                   hook=b"if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});"
                   assert b.count(hook)==1
                   b=b.replace(hook,b'// Native immutable factory has no service worker.')
-              assert b in x,name
-              print('Embedded exact',name,'bytes',len(b),'sha256',h(b))
+              # Windows checkout may translate text line endings (CRLF); no other differences allowed.
+              candidates=[b,b.replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'),b.replace(b'\r\n',b'\n')]
+              matches=[v for v in candidates if v in x]
+              assert matches,name
+              actual=matches[0]
+              print('Embedded exact',name,'bytes',len(actual),'sha256',h(actual),'line-ending variant',actual!=b)
           PY
