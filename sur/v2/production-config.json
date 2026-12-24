@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "enabled": false,
+  "repository": "marcusdhaynes/Axiom",
+  "repositoryId": null,
+  "ownerId": null,
+  "appId": "axiom",
+  "channel": "stable",
+  "keyId": "axiom-sur-2026-1",
+  "publicSpkiB64": null,
+  "manifestUrl": "https://marcusdhaynes.github.io/Axiom/sur-v2/stable.json",
+  "blobBaseUrl": "https://marcusdhaynes.github.io/Axiom/sur-v2/objects/",
+  "legacyFeed": "https://marcusdhaynes.github.io/Axiom/sur/stable.json",
+  "nativePackage": "com.somniel.axiom.android",
+  "nativeCertificateSha256": "ab05e56f5828a36dfe9433a630ffcbf5b6c5639b146b21d0e7f7e06a80fedc67",
+  "reviewedCandidateCommit": "926de1af6154105723f94a025c98ec76df6e317c",
+  "reviewedCandidateApkSha256": "8e2549c53c179eab608b0ec5daf715d78371cbdbdf98ff074c477774ced7b43b",
+  "nativePinProvisioned": false,
+  "authority": {
+    "repository": "marcusdhaynes/Somniel-SUR-Signer",
+    "policyApproved": false,
+    "workflowDigest": null,
+    "requiredJobs": [
+      "build",
+      "deploy",
+      "Public delivery / exact Axiom bytes"
+    ],
+    "workflowPath": ".github/workflows/pages.yml",
+    "environment": "github-pages",
+    "artifactName": "axiom-qualified-web",
+    "durableAppLedgerNamespace": "axiom"
+  },
+  "publishing": {
+    "scheduleEnabled": false,
+    "automatic": false,
+    "allowlist": [
+      "LICENSE-purejsimage.txt",
+      "app.js",
+      "codec.mjs",
+      "icon.svg",
+      "index.html",
+      "jpeg-engine.mjs",
+      "manifest.webmanifest"
+    ],
+    "maxObjectBytes": 26214400,
+    "maxBundleBytes": 134217728,
+    "minCheckIntervalSeconds": 21600,
+    "meteredMaxDeltaBytes": 2097152,
+    "chargingThresholdBytes": 26214400
+  }
+}
