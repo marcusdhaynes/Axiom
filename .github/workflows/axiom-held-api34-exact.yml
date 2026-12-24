@@ -1,7 +1,7 @@
 name: Axiom exact held APK Android14 qualification
 on:
   push:
-    branches: [verify/axiom-held-apk-api34]
+    branches: [verify/axiom-held-apk-api34-r2]
 permissions:
   contents: read
   actions: read
@@ -12,6 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: {ref: '926de1af6154105723f94a025c98ec76df6e317c',persist-credentials: false}
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: {ref: '${{ github.sha }}',path: 'driver',persist-credentials: false}
       - uses: actions/download-artifact@v4
         with:
           name: axiom-unactivated-v2-held-api36
@@ -50,4 +52,4 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: python3 sur/tests/android-export-device.py held/Axiom-unactivated-v2-held.apk baseline/Axiom-Android.apk
+          script: python3 driver/sur/v2/android-export-held-picker-device.py held/Axiom-unactivated-v2-held.apk baseline/Axiom-Android.apk
