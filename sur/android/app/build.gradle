@@ -11,6 +11,7 @@ android {
         applicationId 'com.somniel.axiom.android'
         minSdk 26
         targetSdk 35
+        testInstrumentationRunner 'com.somniel.sur.axiom.AxiomV2Instrumentation'
         versionCode surVersionCode
         versionName '1.0.0'
         buildConfigField 'String', 'BUNDLED_RELEASE_ID', '"' + bundledReleaseId + '"'
