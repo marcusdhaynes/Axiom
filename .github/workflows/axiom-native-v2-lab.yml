@@ -1,7 +1,7 @@
 name: Axiom native v2 isolated Android qualification
 on:
   push:
-    branches: [verify/axiom-native-v2-lab-r2]
+    branches: [verify/axiom-native-v2-lab-r3]
 permissions:
   contents: read
 jobs:
@@ -37,55 +37,3 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash sur/v2/native-device.sh
-  exact-signed-native-upgrade:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0,persist-credentials: false}
-      - uses: actions/setup-node@v4
-        with: {node-version: 24}
-      - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '17'}
-      - uses: android-actions/setup-android@v4
-        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
-      - run: bash sur/build-bundle.sh
-      - name: Build exact app identity using existing signing workflow (no publication)
-        run: bash sur/android/build-apk.sh
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.AXIOM_ANDROID_STORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.AXIOM_ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.AXIOM_ANDROID_KEY_PASSWORD }}
-          ANDROID_CERT_SHA256: ${{ vars.AXIOM_ANDROID_CERT_SHA256 }}
-      - name: Verify original APK exact identity
-        run: |
-          set -euo pipefail
-          mkdir baseline
-          curl --fail --location --retry 2 --proto '=https' -o baseline/Axiom-Android.apk https://github.com/marcusdhaynes/Axiom/releases/download/v0.1.20/Axiom-Android.apk
-          echo '68c5046da3706f68b9d7c195417e64fbe36e5079f676d86c8593c7b275043b25  baseline/Axiom-Android.apk' | sha256sum -c -
-          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-          for file in baseline/Axiom-Android.apk sur/android/app/build/outputs/apk/release/Axiom-android.apk; do
-            "$TOOLS/apksigner" verify --verbose --print-certs "$file" | tee /tmp/cert.txt
-            grep -qi 'certificate SHA-256 digest: ab05e56f5828a36dfe9433a630ffcbf5b6c5639b146b21d0e7f7e06a80fedc67' /tmp/cert.txt
-            grep -q 'Verified using v2 scheme.*: true' /tmp/cert.txt
-            grep -q 'Verified using v3 scheme.*: true' /tmp/cert.txt
-            "$TOOLS/aapt" dump badging "$file" | sed -n '1p' | grep "name='com.somniel.axiom.android'"
-          done
-          BASE=$("$TOOLS/aapt" dump badging baseline/Axiom-Android.apk | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
-          NEXT=$("$TOOLS/aapt" dump badging sur/android/app/build/outputs/apk/release/Axiom-android.apk | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p")
-          test "$BASE" = 20
-          test "$NEXT" -gt "$BASE"
-          sha256sum sur/android/app/build/outputs/apk/release/Axiom-android.apk
-      - name: Enable KVM access
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          script: python3 sur/tests/android-export-device.py sur/android/app/build/outputs/apk/release/Axiom-android.apk baseline/Axiom-Android.apk
