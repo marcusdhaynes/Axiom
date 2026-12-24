@@ -1,0 +1,137 @@
+name: Publish exact independently qualified Axiom Linux unsigned factory
+on:
+  push:
+    branches: [publish/axiom-linux-factory-61d1fc1]
+    paths: [.github/workflows/publish-axiom-linux-factory-61d1fc1.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: axiom-linux-factory-v1.0.0-61d1fc1
+  cancel-in-progress: false
+jobs:
+  exact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: marcusdhaynes/Axiom
+      SOURCE: 61d1fc143134cda794ba1044a288f1684232c617
+      AUDIT: 1cc4a51dcdb13ff86c27af25edd275a7a56c5fcb
+      TAG: linux-factory-v1.0.0-61d1fc1
+      FILE: Axiom-linux-x86_64-unsigned.AppImage
+      SHA: d697a350238272b750254d48a660fb83f1cb121fb56eccf42e1aabcb4bdd4b46
+      BYTES: '81660408'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Exact approval scope and positive prior qualification
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$REPO"
+          test "$GITHUB_REF" = refs/heads/publish/axiom-linux-factory-61d1fc1
+          git merge-base --is-ancestor "$SOURCE" "$AUDIT"
+          git merge-base --is-ancestor "$AUDIT" HEAD
+          test "$(git diff --name-only "$AUDIT" HEAD)" = .github/workflows/publish-axiom-linux-factory-61d1fc1.yml
+          gh api "repos/$REPO/actions/runs/51510584338" | jq -e --arg s "$SOURCE" '.id==51510584338 and .head_sha==$s and .head_branch=="verify/axiom-linux-appimage" and .status=="completed" and .conclusion=="success"'
+          gh api "repos/$REPO/actions/jobs/159190763192" | jq -e '.id==159190763192 and .run_id==51510584338 and .status=="completed" and .conclusion=="success"'
+          gh api "repos/$REPO/actions/runs/51532875064" | jq -e --arg s "$AUDIT" '.id==51532875064 and .head_sha==$s and .head_branch=="verify/axiom-linux-factory-release-hold" and .status=="completed" and .conclusion=="success"'
+          gh api "repos/$REPO/actions/jobs/159263128481" | jq -e '.id==159263128481 and .run_id==51532875064 and .status=="completed" and .conclusion=="success"'
+      - name: Reverify both immutable artifacts and direct raw asset
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/axiom-publish"
+          mkdir -p "$work"
+          for spec in '17739445887 qualified-linux-x86_64-offline-factory 80980353 fd752bf1a32e1cee4f77463b512ad9c4008bd0e5482cb59e463b67568a469a2e app' '17739860047 axiom-linux-evidence 107008 f02747565746a433f4fa474640d04cf1f1f7d3b21c5ab188d9b292ab80dea6fc evidence'; do
+            read -r id name size digest stem <<< "$spec"
+            gh api "repos/$REPO/actions/artifacts/$id" | jq -e --argjson id "$id" --arg name "$name" --argjson size "$size" --arg digest "sha256:$digest" --arg source "$SOURCE" '.id==$id and .name==$name and .size_in_bytes==$size and .digest==$digest and .expired==false and .workflow_run.id==51510584338 and .workflow_run.head_sha==$source'
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$work/$stem.zip"
+            test "$(stat -c %s "$work/$stem.zip")" = "$size"
+            echo "$digest  $work/$stem.zip" | sha256sum -c -
+          done
+          python3 - "$work" <<'PY'
+          import pathlib,hashlib,struct,zipfile,sys,os
+          w=pathlib.Path(sys.argv[1]); name=os.environ['FILE']; sha=os.environ['SHA']; size=int(os.environ['BYTES'])
+          with zipfile.ZipFile(w/'app.zip') as z:
+              assert z.namelist()==[name] and z.getinfo(name).file_size==size
+              b=z.read(name)
+          assert len(b)==size and hashlib.sha256(b).hexdigest()==sha
+          assert b[:4]==b'\x7fELF' and b[4:6]==b'\x02\x01' and b[8:11]==b'AI\x02' and struct.unpack_from('<H',b,18)[0]==62
+          with zipfile.ZipFile(w/'evidence.zip') as z:
+              assert z.read('exact-sha256.txt').decode().split()[0]==sha
+              assert hashlib.sha256(z.read('synthetic.bmp')).hexdigest()=='dc21fb1cb43758c07418287d9bc21768a7439ebdd1458533a999a1862e586337'
+          (w/name).write_bytes(b)
+          print('Exact approved raw AppImage verified:',len(b),sha)
+          PY
+      - name: Confirm no existing tag, draft or release and capture current latest
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/axiom-publish"
+          for endpoint in "repos/$REPO/git/ref/tags/$TAG" "repos/$REPO/releases/tags/$TAG"; do
+            if gh api "$endpoint" > "$work/conflict.json" 2>"$work/conflict.err"; then
+              echo "Conflict at $endpoint: refusing overwrite" >&2; exit 1
+            fi
+            grep -q 'HTTP 404' "$work/conflict.err" || { cat "$work/conflict.err"; exit 1; }
+          done
+          # GET by tag omits drafts, so also enumerate authenticated releases.
+          gh api --paginate "repos/$REPO/releases?per_page=100" | jq -se --arg tag "$TAG" 'add | all(.tag_name!=$tag)'
+          if gh api "repos/$REPO/releases/latest" > "$work/latest-before.json" 2>"$work/latest-before.err"; then
+            jq -r '.id' "$work/latest-before.json" > "$work/latest-before"
+          else
+            grep -q 'HTTP 404' "$work/latest-before.err" || { cat "$work/latest-before.err"; exit 1; }
+            echo none > "$work/latest-before"
+          fi
+      - name: Create exact unique draft and verify uploaded direct bytes
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/axiom-publish"
+          cat > "$work/notes.md" <<'EOF'
+          **Unsigned Linux x86_64 AppImage — Axiom offline factory.**
+          
+          Direct standalone AppImage, version 1.0.0. Download the AppImage, mark executable (chmod +x), and launch on a compatible Linux x86_64 system. Compatible host libraries are required; runtime tested on Ubuntu 22.04 / WebKitGTK in a loopback-only network namespace. This is not a signed installer, not notarized, not a desktop auto-updater, and does not claim compatibility with every distribution or ARM. Existing Android and other release channels are unchanged.
+
+          Exact native runtime test compressed synthetic BMP 12,342 to 257 bytes and downloaded a byte-exact restored file, with local storage surviving reopen. Original generated JPEG engine and dependency license, native ELF and embedded source verified independently.
+
+          SHA-256: d697a350238272b750254d48a660fb83f1cb121fb56eccf42e1aabcb4bdd4b46
+          Size: 81,660,408 bytes.
+          Qualification: https://github.com/marcusdhaynes/Axiom/actions/runs/51510584338/job/159190763192
+          Independent audit: https://github.com/marcusdhaynes/Axiom/actions/runs/51532875064/job/159263128481
+          EOF
+          # Create only this approved new draft, no latest designation, no other release mutation.
+          gh api -X POST "repos/$REPO/releases" -f tag_name="$TAG" -f target_commitish="$SOURCE" -f name='Axiom 1.0.0 — Linux x86_64 unsigned offline factory' -f body="$(cat "$work/notes.md")" -F draft=true -F prerelease=false -f make_latest=false > "$work/draft.json"
+          jq -e --arg tag "$TAG" --arg source "$SOURCE" '.draft==true and .tag_name==$tag and .target_commitish==$source and (.assets|length)==0' "$work/draft.json"
+          id="$(jq -r '.id' "$work/draft.json")"
+          upload="$(jq -r '.upload_url' "$work/draft.json" | cut -d'{' -f1)"
+          test "$upload" = "https://uploads.github.com/repos/$REPO/releases/$id/assets"
+          gh api -X POST "$upload?name=$FILE" -H 'Content-Type: application/octet-stream' --input "$work/$FILE" > "$work/asset.json"
+          jq -e --arg file "$FILE" --argjson size "$BYTES" --arg dig "sha256:$SHA" '.name==$file and .size==$size and .state=="uploaded" and .digest==$dig' "$work/asset.json"
+          aid="$(jq -r '.id' "$work/asset.json")"
+          gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$aid" > "$work/draft-download"
+          test "$(stat -c %s "$work/draft-download")" = "$BYTES"
+          echo "$SHA  $work/draft-download" | sha256sum -c -
+          gh api "repos/$REPO/releases/$id" | jq -e --arg tag "$TAG" --arg source "$SOURCE" --arg file "$FILE" --argjson aid "$aid" '.draft==true and .tag_name==$tag and .target_commitish==$source and (.assets|length)==1 and .assets[0].id==$aid and .assets[0].name==$file'
+          echo "$id" > "$work/id"
+          echo "$aid" > "$work/aid"
+      - name: Publish verified draft non-latest and verify actual public direct URL
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/axiom-publish"
+          id="$(cat "$work/id")"
+          aid="$(cat "$work/aid")"
+          gh api -X PATCH "repos/$REPO/releases/$id" -F draft=false -f make_latest=false > "$work/published.json"
+          url="https://github.com/$REPO/releases/download/$TAG/$FILE"
+          jq -e --arg tag "$TAG" --arg source "$SOURCE" --arg file "$FILE" --argjson aid "$aid" --argjson size "$BYTES" --arg dig "sha256:$SHA" --arg url "$url" '.draft==false and .tag_name==$tag and .target_commitish==$source and (.assets|length)==1 and .assets[0].id==$aid and .assets[0].name==$file and .assets[0].size==$size and .assets[0].digest==$dig and .assets[0].browser_download_url==$url' "$work/published.json"
+          gh api "repos/$REPO/git/ref/tags/$TAG" | jq -e --arg source "$SOURCE" '.object.type=="commit" and .object.sha==$source'
+          curl --fail --location --retry 4 --retry-delay 2 --proto '=https' -o "$work/public-download" "$url"
+          test "$(stat -c %s "$work/public-download")" = "$BYTES"
+          echo "$SHA  $work/public-download" | sha256sum -c -
+          if gh api "repos/$REPO/releases/latest" > "$work/latest-after.json" 2>"$work/latest-after.err"; then
+            jq -r '.id' "$work/latest-after.json" > "$work/latest-after"
+          else
+            grep -q 'HTTP 404' "$work/latest-after.err" || { cat "$work/latest-after.err"; exit 1; }
+            echo none > "$work/latest-after"
+          fi
+          cmp "$work/latest-before" "$work/latest-after"
+          printf 'PASS published exact unsigned factory only: %s\nRelease ID %s; asset ID %s; SHA256 %s bytes %s\n' "$url" "$id" "$aid" "$SHA" "$BYTES"
