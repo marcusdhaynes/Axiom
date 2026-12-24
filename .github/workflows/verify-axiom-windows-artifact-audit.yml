@@ -1,0 +1,66 @@
+name: Verify exact Axiom Windows artifact (read-only)
+on:
+  push:
+    branches: [verify/axiom-windows-artifact-audit]
+    paths: ['.github/workflows/verify-axiom-windows-artifact-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9c9f6c5ffe8b9077258088fad9e2e08ad30fbf02
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - name: Download pinned action artifact only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/marcusdhaynes/Axiom/actions/runs/51491845189 > "$RUNNER_TEMP/run.json"
+          gh api repos/marcusdhaynes/Axiom/actions/jobs/159129364470 > "$RUNNER_TEMP/job.json"
+          gh api repos/marcusdhaynes/Axiom/actions/artifacts/17729029307 > "$RUNNER_TEMP/artifact.json"
+          gh api repos/marcusdhaynes/Axiom/actions/artifacts/17729029307/zip > "$RUNNER_TEMP/exact.zip"
+      - name: Validate pinned source assets, license, archive tree and PE
+        shell: bash
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts purejsimage@0.18.0 esbuild@0.25.12
+          npx --no-install esbuild jpeg-engine.src.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=jpeg-engine.mjs --legal-comments=inline
+          python - <<'PY'
+          import hashlib,json,os,pathlib,struct,zipfile
+          temp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          load=lambda n:json.loads((temp/n).read_text())
+          h=lambda b:hashlib.sha256(b).hexdigest()
+          run,job,a=load('run.json'),load('job.json'),load('artifact.json')
+          source='9c9f6c5ffe8b9077258088fad9e2e08ad30fbf02'
+          assert run['id']==51491845189 and run['head_sha']==source and run['conclusion']=='success'
+          assert job['id']==159129364470 and job['run_id']==run['id'] and job['head_sha']==source and job['conclusion']=='success'
+          for name in ['Build embedded candidate (no install or release)','Pin and isolate candidate single EXE','Isolate EXE and installed WebView2 runtime from network; verify factory window and clean exit','Save qualified unsigned candidate for review only (no release)']:
+              assert any(s['name']==name and s['conclusion']=='success' for s in job['steps']),name
+          assert a['id']==17729029307 and a['name']=='qualified-windows-factory-only' and not a['expired'] and a['workflow_run']['head_sha']==source and a['workflow_run']['id']==run['id']
+          z=(temp/'exact.zip').read_bytes()
+          assert len(z)==2934859 and h(z)=='f2bdeb3390ed763a12e41df8555f9f0ec714b7485a8c8a5a76e4bb3b3b36dff7'
+          assert a['size_in_bytes']==len(z) and a['digest']=='sha256:'+h(z)
+          exe='Axiom-windows-x64-unsigned-portable.exe'
+          with zipfile.ZipFile(temp/'exact.zip') as zh:
+              assert zh.namelist()==[exe],zh.namelist()
+              info=zh.getinfo(exe);print('Archive exact tree:',info.filename,'uncompressed bytes',info.file_size)
+              x=zh.read(exe)
+          assert len(x)==10061312 and h(x)=='5dc22b5e3e20109817041853815575929414ca9dc589bb7206724e4c3affd273'
+          pe=struct.unpack_from('<I',x,0x3c)[0]
+          assert x[:2]==b'MZ' and x[pe:pe+4]==b'PE\0\0' and struct.unpack_from('<H',x,pe+4)[0]==0x8664
+          opt=pe+24; assert struct.unpack_from('<H',x,opt)[0]==0x20b and struct.unpack_from('<II',x,opt+112+8*4)==(0,0)
+          print('PE x64 unsigned certificate table; exact EXE SHA256:',h(x))
+          # Inspect exact embedded app source, generated JPEG engine and license.
+          for name in ['index.html','app.js','codec.mjs','jpeg-engine.mjs','manifest.webmanifest','icon.svg','node_modules/purejsimage/LICENSE']:
+              b=pathlib.Path(name).read_bytes()
+              if name=='app.js':
+                  hook=b"if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});"
+                  assert b.count(hook)==1
+                  b=b.replace(hook,b'// Native immutable factory has no service worker.')
+              assert b in x,name
+              print('Embedded exact',name,'bytes',len(b),'sha256',h(b))
+          PY
