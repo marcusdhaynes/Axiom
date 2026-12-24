@@ -36,6 +36,17 @@ jobs:
             test "$(stat -c %s "$work/$stem.zip")" = "$size"
             echo "$digest  $work/$stem.zip" | sha256sum -c -
           done
+      - name: Reproduce generated codec bytes in temporary reference directory; no app build
+        run: |
+          set -euo pipefail
+          ref="$RUNNER_TEMP/axiom-codec-reference"
+          mkdir "$ref"
+          cp jpeg-engine.src.mjs "$ref/"
+          cd "$ref"
+          npm install --no-save --package-lock=false --ignore-scripts purejsimage@0.18.0 esbuild@0.25.12
+          npx --no-install esbuild jpeg-engine.src.mjs --bundle --format=esm --platform=browser --target=es2022 --outfile=jpeg-engine.mjs --legal-comments=inline
+          echo 'c52acb6c3d2dac04aeddb52af2b1836de6cab57b5691a208ffb998ec18555c3f  jpeg-engine.mjs' | sha256sum -c -
+          echo '37de930850438b5b4b5a57fefb7204f171797dc9de8e5be0b32eadad2d330eff  node_modules/purejsimage/LICENSE' | sha256sum -c -
       - name: Inspect exact bytes without rebuilding
         run: |
           set -euo pipefail
@@ -75,11 +86,14 @@ jobs:
           file "$binary"
           readelf -h "$binary"
           echo "$(cat "$work/binary.sha")  $binary" | sha256sum -c -
-          python3 - "$binary" "$GITHUB_WORKSPACE" <<'PY'
+          python3 - "$binary" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/axiom-codec-reference" <<'PY'
           import pathlib,sys
           data=pathlib.Path(sys.argv[1]).read_bytes(); root=pathlib.Path(sys.argv[2])
-          for p in ('index.html','codec.mjs','jpeg-engine.mjs','manifest.webmanifest','icon.svg'):
+          for p in ('index.html','codec.mjs','manifest.webmanifest','icon.svg'):
               assert (root/p).read_bytes() in data,p
+          reference=pathlib.Path(sys.argv[3])
+          for p in ('jpeg-engine.mjs','node_modules/purejsimage/LICENSE'):
+              assert (reference/p).read_bytes() in data,p
           app=(root/'app.js').read_text().replace("if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});","// Native immutable factory has no service worker.")
           assert app.encode() in data
           print('Exact embedded original HTML, codec, JPEG engine, manifest, icon and native application script confirmed')
