@@ -1,7 +1,7 @@
 name: Axiom native v2 isolated Android qualification
 on:
   push:
-    branches: [verify/axiom-native-v2-lab]
+    branches: [verify/axiom-native-v2-lab-r2]
 permissions:
   contents: read
 jobs:
