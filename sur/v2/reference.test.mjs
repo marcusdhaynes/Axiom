@@ -31,7 +31,7 @@ test('actual packaged codec, offline data, app-scoped signature, differential at
  // Import exact downloaded codec, not a mock, and test image-like BMP bytes.
  const codec=await import(pathToFileURL(path.join(engine.dir,'slots',slot,'codec.mjs')));
  const bmp=Buffer.alloc(4096,33);bmp.write('BM');bmp.writeInt32LE(64,18);bmp.writeUInt16LE(24,28);
- const packed=await codec.pack('original.bmp',bmp);const unpacked=await codec.unpack(packed);
+ const packed=await codec.pack('original.bmp',new Uint8Array(bmp));const unpacked=await codec.unpack(packed);
  assert.equal(unpacked.name,'original.bmp');assert.deepEqual(Buffer.from(unpacked.data),bmp);
  assert.equal(engine.healthOk({booted:true,codecRoundtrip:true,exportReady:true}),slot);
  assert.equal((await engine.check({foreground:true})).status,'throttled');
