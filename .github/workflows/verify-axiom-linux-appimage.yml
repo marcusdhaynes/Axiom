@@ -17,7 +17,7 @@ jobs:
       - name: Documented Linux and WebKitGTK WebDriver dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libfuse2 patchelf webkit2gtk-driver xvfb xauth
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libfuse2 patchelf webkit2gtk-driver xvfb xauth dbus-x11 xdotool
           command -v WebKitWebDriver
           rustc --version
           ldd --version | head -1
@@ -82,7 +82,7 @@ jobs:
           printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n' > "$profile/.config/user-dirs.dirs"
           sudo unshare --net bash -c '
             set -eu; ip link set lo up; ip -brief address; test "$(ip -o link show | wc -l)" = 1
-            runuser -u "$1" -- env HOME="$2" XDG_CONFIG_HOME="$2/.config" XDG_DATA_HOME="$2/.local/share" PATH="$3" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node "$4" "$5" "$6"
+            runuser -u "$1" -- env HOME="$2" XDG_CONFIG_HOME="$2/.config" XDG_DATA_HOME="$2/.local/share" PATH="$3" APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- node "$4" "$5" "$6"
           ' sandbox "$owner" "$profile" "$PATH" "$GITHUB_WORKSPACE/linux-factory-candidate/linux-proof.mjs" "$exact" "$RUNNER_TEMP/axiom-evidence"
           sha256sum --check "$RUNNER_TEMP/axiom-evidence/exact-sha256.txt"
       - name: Runtime evidence and extracted payload manifest

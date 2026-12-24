@@ -7,10 +7,10 @@ import {setTimeout as sleep} from 'node:timers/promises';
 const exe=resolve(process.argv[2]),temp=resolve(process.argv[3]),down=join(process.env.HOME,'Downloads');await mkdir(temp,{recursive:true});await mkdir(down,{recursive:true});
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const wait=async(fn,ms=35000)=>{let end=Date.now()+ms,err;do{try{let x=await fn();if(x)return x}catch(e){err=e};await sleep(300)}while(Date.now()<end);throw Error('timeout '+(err?.message||''))};
-const driver=spawn('WebKitWebDriver',['--port=17646'],{stdio:'inherit',env:{...process.env,APPIMAGE_EXTRACT_AND_RUN:'1'}});
+const driver=spawn('WebKitWebDriver',['--port=17646'],{stdio:'inherit',env:{...process.env,APPIMAGE_EXTRACT_AND_RUN:'1',TAURI_WEBVIEW_AUTOMATION:'true'}});
 let sid;
 async function call(method,path,body){const res=await fetch('http://127.0.0.1:17646'+path,{method,signal:AbortSignal.timeout(55000),...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});const d=await res.json();if(!res.ok||d.value?.error)throw Error(JSON.stringify(d));return d.value;}
-async function launch(){let r=await call('POST','/session',{capabilities:{alwaysMatch:{'webkitgtk:browserOptions':{binary:exe,args:[]},strictFileInteractability:false},firstMatch:[{}]}});sid=r.sessionId;assert.ok(sid);}
+async function launch(){console.log('Requesting actual AppImage automation session');let r=await call('POST','/session',{capabilities:{alwaysMatch:{'webkitgtk:browserOptions':{binary:exe,args:[]},strictFileInteractability:false},firstMatch:[{}]}});sid=r.sessionId;assert.ok(sid);console.log('Native WebKit session established');}
 const cmd=(m,p,b)=>call(m,'/session/'+sid+p,b),ev=script=>cmd('POST','/execute/sync',{script,args:[]});
 async function close(){await cmd('DELETE','');sid=null;}
 async function ready(){await wait(async()=>await ev("return document.readyState==='complete'&&!!document.querySelector('#files')&&typeof document.querySelector('#pick').onclick==='function'"));let x=await ev("return [location.href,location.origin,window.isSecureContext,typeof crypto.subtle,typeof CompressionStream,document.querySelector('#headline').textContent]");console.log('Real WebKit factory '+JSON.stringify(x));assert.equal(x[0],'sur://localhost/index.html');assert.equal(x[2],true);assert.equal(x[3],'object');assert.equal(x[4],'function');assert.equal(x[5],'Less space. Same image.');}
